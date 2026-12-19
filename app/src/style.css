@@ -6,6 +6,7 @@
   --ink: #e8ecf3;
   --ink-dim: #7e889b;
   --bus: #2e7bff;
+  --brt: #e8590c;
   --bus-glow: #7fb3ff;
   --warn: #ff8a4c;
   --live: #3dd9a4;
@@ -43,6 +44,7 @@ body {
   border: 1px solid var(--hairline);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   color: var(--ink);
   pointer-events: none;
 }
@@ -62,6 +64,28 @@ body {
 
 #status-bar.stale .dot {
   background: var(--warn);
+}
+
+/* Legenda: mesmo ponto do mapa (cor do modo + halo branco). */
+#status-bar .swatch {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px #fff;
+  margin-right: 5px;
+}
+
+#status-bar .swatch ~ .swatch {
+  margin-left: 10px;
+}
+
+#status-bar .swatch.onibus {
+  background: var(--bus);
+}
+
+#status-bar .swatch.brt {
+  background: var(--brt);
 }
 
 #search-bar {

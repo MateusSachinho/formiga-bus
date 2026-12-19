@@ -3,7 +3,7 @@
 Schema real da API ITS (ver docs/api-notes.md), não o da referência:
 id_veiculo (não 'ordem'), servico (não 'linha'), datetime ISO 8601 UTC
 (não 'datahora' em Unix ms), latitude/longitude já são float.
-O fallback BRT tem schema próprio: parse_brt.
+O feed BRT tem schema próprio: parse_brt.
 """
 from dataclasses import dataclass
 from datetime import datetime
@@ -20,6 +20,7 @@ class Bus:
     lon: float
     vel: float
     ts: int  # epoch segundos, UTC
+    modo: str = "onibus"  # "onibus" (SPPO) | "brt"
 
 
 def _parse_ts(raw: str) -> int:
@@ -65,7 +66,7 @@ def parse_brt(raw: list[dict]) -> list[Bus]:
                 continue
             ts = int(r["dataHora"]) // 1000
             vel = float(r.get("velocidade") or 0)
-            buses.append(Bus(id=id_, linha=linha, lat=lat, lon=lon, vel=vel, ts=ts))
+            buses.append(Bus(id=id_, linha=linha, lat=lat, lon=lon, vel=vel, ts=ts, modo="brt"))
         except (KeyError, TypeError, ValueError):
             continue
     return buses
@@ -82,7 +83,7 @@ def to_geojson(buses: list[Bus]) -> dict:
             {
                 "type": "Feature",
                 "geometry": {"type": "Point", "coordinates": [round(b.lon, 5), round(b.lat, 5)]},
-                "properties": {"id": b.id, "linha": b.linha, "vel": b.vel, "ts": b.ts},
+                "properties": {"id": b.id, "linha": b.linha, "vel": b.vel, "ts": b.ts, "modo": b.modo},
             }
             for b in buses
         ],

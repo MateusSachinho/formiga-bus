@@ -44,7 +44,7 @@ function showBusPanel(feature: BusFeature): void {
   const ageS = Math.max(0, Math.round(Date.now() / 1000 - ts));
   // textContent, nunca innerHTML: linha/id vêm da API da prefeitura, não são confiáveis.
   const rows: [string, string][] = [
-    ["linha", linha || "—"],
+    ["linha", linha ? (feature.properties.modo === "brt" ? `BRT ${linha}` : linha) : "—"],
     ["veículo", id],
     ["velocidade", `${Math.round(vel)} km/h`],
     ["atualizado", `há ${ageS}s`],
@@ -61,10 +61,17 @@ function showBusPanel(feature: BusFeature): void {
   busPanel.hidden = false;
 }
 
-function setStatus(text: string): void {
+function setStatus(...parts: (string | Node)[]): void {
   const dot = document.createElement("span");
   dot.className = "dot";
-  statusBar.replaceChildren(dot, text);
+  statusBar.replaceChildren(dot, ...parts);
+}
+
+// Bolinha com a cor do modo no mapa: a barra de status vira a legenda.
+function swatch(modo: "onibus" | "brt"): HTMLSpanElement {
+  const s = document.createElement("span");
+  s.className = `swatch ${modo}`;
+  return s;
 }
 
 busPanelClose.addEventListener("click", () => (busPanel.hidden = true));
@@ -88,16 +95,20 @@ async function load(fit: boolean): Promise<void> {
 
 function updateStatusBar(data: BusesResponse): void {
   statusBar.classList.toggle("stale", data.stale);
-  const count = data.features.length;
+  if (data.stale && data.fetched_at) {
+    const hora = new Date(data.fetched_at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+    setStatus(`sem conexão — posições de ${hora}`);
+    return;
+  }
+  const brt = data.features.filter((f) => f.properties.modo === "brt").length;
+  const onibus = data.features.length - brt;
   const age = data.age_s !== null ? Math.round(data.age_s) : null;
-  const text =
-    data.stale && data.fetched_at
-      ? `sem conexão — posições de ${new Date(data.fetched_at).toLocaleTimeString("pt-BR", {
-          hour: "2-digit",
-          minute: "2-digit",
-        })}`
-      : `${count} ônibus${data.source === "brt" ? " · só BRT" : ""} · atualizado há ${age ?? "?"}s`;
-  setStatus(text);
+  // Modo zerado some da barra (filtro por linha, ou fonte fora do ar), exceto se os dois zerarem.
+  const parts: (string | Node)[] = [];
+  if (onibus || !brt) parts.push(swatch("onibus"), `${onibus} ônibus`);
+  if (brt) parts.push(swatch("brt"), `${brt} BRT`);
+  // "há Ns" curto: com a legenda dos dois modos, "atualizado há" quebrava linha no celular (375px).
+  setStatus(...parts, ` · há ${age ?? "?"}s`);
 }
 
 function updateEmptyState(data: BusesResponse): void {

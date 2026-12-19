@@ -18,6 +18,10 @@ const RIO_CENTER: [number, number] = [-43.1729, -22.9068];
 // tela e zoom, com nome de rua e POI — o CARTO dark_all era 256px sem retina e
 // minimalista de propósito, que foi exatamente a reclamação dos testadores.
 const STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
+// Mesmos valores de --bus/--brt no style.css (legenda da barra de status). Azul x laranja
+// escuro: par que continua distinguível em daltonismo e contrasta com o basemap claro.
+const BUS_COLOR = "#2E7BFF";
+const BRT_COLOR = "#E8590C";
 
 export function createMap(container: string | HTMLElement): MapLibreMap {
   return new MapLibreMap({
@@ -42,7 +46,7 @@ export function addBusLayer(map: MapLibreMap): void {
     type: "circle",
     source: "buses",
     paint: {
-      "circle-color": "#2E7BFF",
+      "circle-color": ["match", ["get", "modo"], "brt", BRT_COLOR, BUS_COLOR],
       "circle-radius": ["interpolate", ["linear"], ["zoom"], 9, 2.5, 13, 5, 16, 8],
       "circle-opacity": 0.92,
       // Halo branco: sobre o basemap claro o ponto precisa se separar de ruas

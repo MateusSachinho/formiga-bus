@@ -1,5 +1,23 @@
 # Decisões técnicas
 
+## 2026-12-19 (tarde) — BRT e ônibus juntos no mapa, com cor por modo
+
+Pedido do dono: mostrar as duas frotas ao mesmo tempo, em cores diferentes. Substitui o
+fallback da entrada abaixo: o BRT deixa de ser reserva e vira uma segunda frota.
+
+- Todo poll busca SPPO (ITS) e BRT em paralelo. Cada feature tem `modo` (`onibus` | `brt`).
+  As frotas ficam em dicts separados: os ids dos dois feeds podem colidir.
+- Fonte que falha não derruba a outra. A frota dela some aos poucos, conforme as posições passam
+  de `STALE_AFTER_S`, o que também evita piscar num poll ruim. As duas falhando: levanta e
+  congela o snapshot inteiro ("sem conexão — posições de HH:MM", como antes).
+- Saiu o `source` do envelope. `/health` ganhou `por_modo` (contagem) e `live` (por feed);
+  `vehicles` continua sendo o total, porque o script do portfólio depende disso.
+- Cores: ônibus `#2E7BFF` (o azul de sempre), BRT `#E8590C` (laranja escuro). Azul x laranja
+  segue distinguível em daltonismo e contrasta com o basemap claro. A barra de status vira a
+  legenda: "● 2347 ônibus ● 290 BRT · há 20s". "atualizado há" encurtou para "há": com os dois
+  modos, quebrava linha em 375px. Modo zerado some da barra (ex.: filtro por linha).
+- O painel de detalhe mostra "BRT 22" na linha de um BRT.
+
 ## 2026-12-19 — SPPO migrado para a API ITS, com fallback BRT
 
 O app em produção mostrava mapa vazio: `/api/v1/buses` com 0 ônibus e `stale: true`.

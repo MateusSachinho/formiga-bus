@@ -1,7 +1,8 @@
 export interface BusFeature {
   type: "Feature";
   geometry: { type: "Point"; coordinates: [number, number] };
-  properties: { id: string; linha: string; vel: number; ts: number };
+  // modo: frota de origem, pinta a cor do ponto. Ausente = backend antigo, trata como ônibus.
+  properties: { id: string; linha: string; vel: number; ts: number; modo?: "onibus" | "brt" };
 }
 
 export interface BusesResponse {
@@ -10,7 +11,6 @@ export interface BusesResponse {
   fetched_at: string | null;
   age_s: number | null;
   stale: boolean;
-  source: "sppo" | "brt" | null; // brt = fallback, só a frota do BRT
 }
 
 const API_BASE = import.meta.env.VITE_API_BASE || "http://localhost:8000";

@@ -11,23 +11,26 @@ from .upstream import fetch_brt, fetch_sppo
 
 log = logging.getLogger("uvicorn.error")
 
+# modo -> (busca, parser). As duas frotas aparecem juntas no mapa, com cor por modo.
+FLEETS = {"onibus": (fetch_sppo, parse_records), "brt": (fetch_brt, parse_brt)}
+
 
 class BusStore:
-    """Snapshot em memória, mesclado por id_veiculo entre polls (a ITS só devolve o minuto
-    corrente, então cada poll vê uma fatia e o merge converge para a frota quase inteira).
+    """Snapshot em memória, uma frota por modo, cada uma mesclada por id entre polls (a ITS
+    só devolve o minuto corrente, então cada poll vê uma fatia e o merge converge para a frota
+    quase inteira). Frotas em dicts separados: ids de SPPO e BRT não colidem.
 
-    Fonte: SPPO (todas as linhas) é a primária e é tentada em todo poll, então o app volta
-    sozinho quando ela volta. BRT é o fallback quando o SPPO some de verdade. `source` diz
-    qual está no ar."""
+    Uma fonte que falha não derruba a outra: a frota dela some aos poucos, conforme as posições
+    passam de STALE_AFTER_S. Só quando as duas falham o snapshot fica congelado inteiro."""
 
     def __init__(self):
-        self._by_id: dict[str, Bus] = {}
+        self._fleets: dict[str, dict[str, Bus]] = {modo: {} for modo in FLEETS}
+        self.live: dict[str, bool] = {modo: False for modo in FLEETS}  # último poll trouxe dado?
         self.fetched_at: datetime | None = None
         self.source_ok = False
-        self.source: str | None = None  # "sppo" | "brt"
 
     def _snapshot(self) -> list[Bus]:
-        return list(self._by_id.values())
+        return [b for fleet in self._fleets.values() for b in fleet.values()]
 
     def _age_s(self) -> float | None:
         if self.fetched_at is None:
@@ -40,7 +43,6 @@ class BusStore:
             "fetched_at": self.fetched_at.isoformat() if self.fetched_at else None,
             "age_s": round(age, 1) if age is not None else None,
             "stale": age is None or age > config.STALE_ENVELOPE_S,
-            "source": self.source,
         }
 
     def get_buses_geojson(self, linha_prefix: str | None) -> dict:
@@ -55,40 +57,37 @@ class BusStore:
     def health(self) -> dict:
         age = self._age_s()
         return {
-            "status": "ok" if self.source_ok and self.source == "sppo" else "degraded",
+            "status": "ok" if all(self.live.values()) else "degraded",
             "fetched_at": self.fetched_at.isoformat() if self.fetched_at else None,
             "age_s": round(age, 1) if age is not None else None,
-            "vehicles": len(self._by_id),
+            "vehicles": len(self._snapshot()),
+            "por_modo": {modo: len(fleet) for modo, fleet in self._fleets.items()},
+            "live": self.live,
             "source_ok": self.source_ok,
-            "source": self.source,
         }
 
     async def _poll_once(self, client: httpx.AsyncClient) -> None:
-        """Uma rodada. Levanta se nenhuma fonte serviu; quem chama faz backoff."""
-        try:
-            buses = parse_records(await fetch_sppo(client))
-            if not buses:
-                raise ValueError("SPPO respondeu sem nenhum veículo válido")
-            source = "sppo"
-        except Exception:
-            age = self._age_s()
-            if self.source == "sppo" and age is not None and age <= config.STALE_ENVELOPE_S:
-                raise  # falha pontual: segura o snapshot SPPO em vez de piscar ~2.500 -> ~300 pontos
-            log.warning("SPPO indisponível; caindo pro BRT", exc_info=True)
-            buses = parse_brt(await fetch_brt(client))
-            if not buses:
-                raise ValueError("BRT respondeu sem nenhum veículo válido")
-            source = "brt"
-        if source != self.source:
-            self._by_id = {}  # não mistura frotas de fontes diferentes
-        for b in buses:
-            cur = self._by_id.get(b.id)
-            if cur is None or b.ts > cur.ts:
-                self._by_id[b.id] = b
-        fresh = drop_stale(self._snapshot(), config.STALE_AFTER_S, int(time.time()))
-        self._by_id = {b.id: b for b in fresh}
+        """Uma rodada, as duas fontes em paralelo. Levanta se nenhuma serviu; quem chama faz backoff."""
+        results = await asyncio.gather(*(fetch(client) for fetch, _ in FLEETS.values()), return_exceptions=True)
+        parsed: dict[str, list[Bus]] = {}
+        for (modo, (_, parse)), raw in zip(FLEETS.items(), results):
+            if isinstance(raw, Exception):
+                log.warning("%s falhou", modo, exc_info=raw)
+                parsed[modo] = []
+            else:
+                parsed[modo] = parse(raw)
+            self.live[modo] = bool(parsed[modo])
+        if not any(parsed.values()):
+            raise RuntimeError("SPPO e BRT sem nenhum veículo válido")
+        now = int(time.time())
+        for modo, buses in parsed.items():
+            fleet = self._fleets[modo]
+            for b in buses:
+                cur = fleet.get(b.id)
+                if cur is None or b.ts > cur.ts:
+                    fleet[b.id] = b
+            self._fleets[modo] = {b.id: b for b in drop_stale(list(fleet.values()), config.STALE_AFTER_S, now)}
         self.fetched_at = datetime.now(timezone.utc)
-        self.source = source
         self.source_ok = True
 
     async def poll_forever(self, client: httpx.AsyncClient) -> None:

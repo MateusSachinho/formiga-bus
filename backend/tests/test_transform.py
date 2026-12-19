@@ -48,7 +48,8 @@ def test_parse_brt_converte_ms_e_descarta_lixo():
          "velocidade": 0, "dataHora": 1797697148000},  # sem código
         {"codigo": "901010", "linha": "22", "latitude": -23.0, "longitude": -43.3},  # sem dataHora
     ]
-    assert parse_brt(raw) == [Bus(id="901008", linha="22", lat=-23.0066, lon=-43.3140, vel=31.0, ts=1797697148)]
+    assert parse_brt(raw) == [Bus(id="901008", linha="22", lat=-23.0066, lon=-43.3140, vel=31.0,
+                                  ts=1797697148, modo="brt")]
 
 
 def test_drop_stale_remove_quem_nao_transmite():
@@ -64,4 +65,4 @@ def test_to_geojson_arredonda_coordenadas():
     assert geo["type"] == "FeatureCollection"
     feat = geo["features"][0]
     assert feat["geometry"]["coordinates"] == [-43.1729, -22.90681]
-    assert feat["properties"] == {"id": "A", "linha": "554", "vel": 12.3, "ts": 1000}
+    assert feat["properties"] == {"id": "A", "linha": "554", "vel": 12.3, "ts": 1000, "modo": "onibus"}

@@ -4,8 +4,8 @@ import httpx
 # 30/11/2026 (responde 404 "no Route matched"). Substituta oficial: a API centralizada ITS,
 # com os mesmos nomes de campo (id_veiculo, servico, latitude, ...). Ver docs/api-notes.md.
 SPPO_URL = "https://its.mobilidade.rio/v1/geolocalizacao/veiculos"
-# Fallback: feed público do BRT (outro host, outro backend). Também deprecado pela prefeitura,
-# mas no ar em 2026-12-19; se sumir, o fallback só falha e o store segura o último snapshot.
+# Feed público do BRT (outro host, outro backend: se a ITS cair, o BRT segue). Também deprecado
+# pela prefeitura, mas no ar em 2026-12-19. Se sumir, trocar por ITS `modo=brt` (mesmo dado).
 BRT_URL = "https://dados.mobilidade.rio/gps/brt"
 # ~10k linhas/min hoje = 2 páginas de 5000. Teto contra cursor em loop.
 MAX_PAGES = 10

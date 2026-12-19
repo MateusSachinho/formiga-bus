@@ -1,12 +1,14 @@
-"""Poll de uma rodada contra upstream falso (httpx.MockTransport): SPPO primário, BRT fallback."""
+"""Poll de uma rodada contra upstream falso (httpx.MockTransport): SPPO e BRT juntos, cada um com seu modo."""
 import asyncio
 import time
 from datetime import datetime, timezone
 
 import httpx
+import pytest
 
 from app import upstream
 from app.store import BusStore
+from app.transform import Bus
 
 
 def _its_row(id_, linha="554"):
@@ -40,27 +42,29 @@ def _sppo_ok(ids):
     return lambda req: httpx.Response(200, json={"data": [_its_row(i) for i in ids], "next_cursor": None})
 
 
+def _brt_ok(codigos):
+    return lambda req: httpx.Response(200, json={"veiculos": [_brt_row(c) for c in codigos]})
+
+
 def _down(req):
     return httpx.Response(404, json={"message": "no Route matched with those values"})
-
-
-def _brt_ok(req):
-    return httpx.Response(200, json={"veiculos": [_brt_row("901008"), _brt_row("901015")]})
 
 
 def _poll(store, client):
     asyncio.run(store._poll_once(client))
 
 
-def test_sppo_no_ar_usa_sppo_e_nem_chama_brt():
+def _modos(store):
+    return sorted((f["properties"]["modo"], f["properties"]["id"]) for f in store.get_buses_geojson(None)["features"])
+
+
+def test_mostra_as_duas_frotas_com_modo_e_ids_iguais_nao_colidem():
     store = BusStore()
-    client, calls = _client(_sppo_ok(["A1", "A2", "A3"]), _brt_ok)
+    client, _ = _client(_sppo_ok(["A1", "901008"]), _brt_ok(["901008", "901015"]))
     _poll(store, client)
-    geo = store.get_buses_geojson(None)
-    assert geo["source"] == "sppo"
-    assert len(geo["features"]) == 3
-    assert calls["brt"] == 0
-    assert store.health()["status"] == "ok"
+    assert _modos(store) == [("brt", "901008"), ("brt", "901015"), ("onibus", "901008"), ("onibus", "A1")]
+    h = store.health()
+    assert h["status"] == "ok" and h["por_modo"] == {"onibus": 2, "brt": 2} and h["vehicles"] == 4
 
 
 def test_sppo_pagina_pelo_cursor():
@@ -71,50 +75,38 @@ def test_sppo_pagina_pelo_cursor():
         return httpx.Response(200, json={"data": [_its_row(i) for i in ids], "next_cursor": nxt})
 
     store = BusStore()
-    client, calls = _client(sppo, _brt_ok)
+    client, calls = _client(sppo, _brt_ok([]))
     _poll(store, client)
     assert calls["sppo"] == 2
-    assert len(store.get_buses_geojson(None)["features"]) == 3
+    assert store.health()["por_modo"]["onibus"] == 3
 
 
-def test_sppo_fora_do_ar_cai_pro_brt():
+def test_sppo_fora_do_ar_brt_segue_e_status_degradado():
     store = BusStore()
-    client, _ = _client(_down, _brt_ok)
+    client, _ = _client(_down, _brt_ok(["901008"]))
     _poll(store, client)
-    geo = store.get_buses_geojson(None)
-    assert geo["source"] == "brt"
-    assert {f["properties"]["id"] for f in geo["features"]} == {"901008", "901015"}
+    assert _modos(store) == [("brt", "901008")]
     assert store.health()["status"] == "degraded"
+    assert store.live == {"onibus": False, "brt": True}
 
 
-def test_sppo_vazio_conta_como_fora_do_ar():
+def test_fonte_que_cai_segura_posicao_fresca_e_some_quando_envelhece():
     store = BusStore()
-    client, _ = _client(_sppo_ok([]), _brt_ok)
+    client, _ = _client(_sppo_ok(["A1"]), _brt_ok(["901008"]))
     _poll(store, client)
-    assert store.source == "brt"
+    store._fleets["onibus"]["VELHO"] = Bus(id="VELHO", linha="100", lat=-22.9, lon=-43.2, vel=0,
+                                           ts=int(time.time()) - 3600)
+    client, _ = _client(_down, _brt_ok(["901008"]))
+    _poll(store, client)
+    assert ("onibus", "A1") in _modos(store)  # ainda fresco: fica, sem piscar
+    assert ("onibus", "VELHO") not in _modos(store)  # passou de STALE_AFTER_S: sai
 
 
-def test_volta_pro_sppo_sozinho_e_descarta_frota_do_brt():
+def test_as_duas_fora_do_ar_levanta_e_congela_snapshot():
     store = BusStore()
-    client, _ = _client(_down, _brt_ok)
+    client, _ = _client(_sppo_ok(["A1"]), _brt_ok(["901008"]))
     _poll(store, client)
-    assert store.source == "brt"
-    client, _ = _client(_sppo_ok(["A1"]), _brt_ok)
-    _poll(store, client)
-    geo = store.get_buses_geojson(None)
-    assert geo["source"] == "sppo"
-    assert [f["properties"]["id"] for f in geo["features"]] == ["A1"]  # nada do BRT misturado
-
-
-def test_falha_pontual_do_sppo_segura_snapshot_sem_piscar_pro_brt():
-    store = BusStore()
-    client, _ = _client(_sppo_ok(["A1", "A2"]), _brt_ok)
-    _poll(store, client)
-    client, calls = _client(_down, _brt_ok)
-    try:
+    client, _ = _client(_down, _down)
+    with pytest.raises(RuntimeError):
         _poll(store, client)
-        raise AssertionError("deveria levantar pro poll_forever fazer backoff")
-    except httpx.HTTPStatusError:
-        pass
-    assert calls["brt"] == 0
-    assert store.source == "sppo" and len(store.get_buses_geojson(None)["features"]) == 2
+    assert _modos(store) == [("brt", "901008"), ("onibus", "A1")]
