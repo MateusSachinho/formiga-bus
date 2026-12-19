@@ -2,7 +2,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app.transform import Bus, drop_stale, parse_records, to_geojson
+from app.transform import Bus, drop_stale, parse_brt, parse_records, to_geojson
 
 FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "sample.json").read_text(encoding="utf-8"))
 
@@ -34,8 +34,21 @@ def test_parse_records_mantem_valido_com_velocidade_ausente():
     buses = parse_records(valido)
     assert len(buses) == 1
     assert buses[0].vel == 0.0
-    # 'datetime' vem rotulado 'Z' mas é hora de Brasília (UTC-3), não UTC de verdade
-    assert buses[0].ts == int(datetime(2026, 8, 17, 13, 0, 0, tzinfo=timezone.utc).timestamp())
+    # A ITS manda 'datetime' em UTC de verdade (a API antiga mandava hora de Brasília rotulada 'Z')
+    assert buses[0].ts == int(datetime(2026, 8, 17, 10, 0, 0, tzinfo=timezone.utc).timestamp())
+
+
+def test_parse_brt_converte_ms_e_descarta_lixo():
+    raw = [
+        {"codigo": "901008", "linha": "22", "latitude": -23.0066, "longitude": -43.3140,
+         "velocidade": 31, "dataHora": 1797697148000},
+        {"codigo": "901009", "linha": "22", "latitude": -20.0, "longitude": -40.0,
+         "velocidade": 0, "dataHora": 1797697148000},  # fora do Rio
+        {"codigo": "", "linha": "22", "latitude": -23.0, "longitude": -43.3,
+         "velocidade": 0, "dataHora": 1797697148000},  # sem código
+        {"codigo": "901010", "linha": "22", "latitude": -23.0, "longitude": -43.3},  # sem dataHora
+    ]
+    assert parse_brt(raw) == [Bus(id="901008", linha="22", lat=-23.0066, lon=-43.3140, vel=31.0, ts=1797697148)]
 
 
 def test_drop_stale_remove_quem_nao_transmite():

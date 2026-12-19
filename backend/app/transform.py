@@ -1,8 +1,9 @@
 """Parse -> dedup -> GeoJSON. Funções puras, sem I/O, testáveis sem rede.
 
-Schema real da API (ver docs/api-notes.md), não o da referência:
+Schema real da API ITS (ver docs/api-notes.md), não o da referência:
 id_veiculo (não 'ordem'), servico (não 'linha'), datetime ISO 8601 UTC
 (não 'datahora' em Unix ms), latitude/longitude já são float.
+O fallback BRT tem schema próprio: parse_brt.
 """
 from dataclasses import dataclass
 from datetime import datetime
@@ -22,10 +23,14 @@ class Bus:
 
 
 def _parse_ts(raw: str) -> int:
-    # A API rotula 'datetime'/'datetime_envio'/'datetime_servidor' com 'Z' (UTC), mas o
-    # valor já vem em horário de Brasília (America/Sao_Paulo, UTC-3, sem horário de verão
-    # desde 2019). Confirmado comparando com o relógio real: ver docs/decisions.md.
-    return int(datetime.fromisoformat(raw.replace("Z", "-03:00")).timestamp())
+    # A ITS manda 'datetime' em UTC de verdade ("Sempre em UTC" no OpenAPI; conferido contra o
+    # relógio em 2026-12-19). A API antiga rotulava 'Z' com hora de Brasília e exigia trocar
+    # por -03:00: não repetir esse truque aqui. Ver docs/decisions.md.
+    return int(datetime.fromisoformat(raw).timestamp())
+
+
+def _in_rio(lat: float, lon: float) -> bool:
+    return RIO_LAT_MIN <= lat <= RIO_LAT_MAX and RIO_LON_MIN <= lon <= RIO_LON_MAX
 
 
 def parse_records(raw: list[dict]) -> list[Bus]:
@@ -39,9 +44,26 @@ def parse_records(raw: list[dict]) -> list[Bus]:
             lat, lon = float(r["latitude"]), float(r["longitude"])
             if lat == 0 or lon == 0:
                 continue
-            if not (RIO_LAT_MIN <= lat <= RIO_LAT_MAX and RIO_LON_MIN <= lon <= RIO_LON_MAX):
+            if not _in_rio(lat, lon):
                 continue
             ts = _parse_ts(r["datetime"])
+            vel = float(r.get("velocidade") or 0)
+            buses.append(Bus(id=id_, linha=linha, lat=lat, lon=lon, vel=vel, ts=ts))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return buses
+
+
+def parse_brt(raw: list[dict]) -> list[Bus]:
+    """Feed dados.mobilidade.rio/gps/brt: codigo, linha, dataHora em epoch ms (UTC real)."""
+    buses = []
+    for r in raw:
+        try:
+            id_, linha = str(r["codigo"] or ""), str(r["linha"] or "")
+            lat, lon = float(r["latitude"]), float(r["longitude"])
+            if not id_ or not linha or not _in_rio(lat, lon):
+                continue
+            ts = int(r["dataHora"]) // 1000
             vel = float(r.get("velocidade") or 0)
             buses.append(Bus(id=id_, linha=linha, lat=lat, lon=lon, vel=vel, ts=ts))
         except (KeyError, TypeError, ValueError):

@@ -10,6 +10,7 @@ export interface BusesResponse {
   fetched_at: string | null;
   age_s: number | null;
   stale: boolean;
+  source: "sppo" | "brt" | null; // brt = fallback, só a frota do BRT
 }
 
 const API_BASE = import.meta.env.VITE_API_BASE || "http://localhost:8000";

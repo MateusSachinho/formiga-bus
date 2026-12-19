@@ -1,4 +1,41 @@
-# Fase 0 — Achados sobre a API dados.mobilidade.rio/gps/sppo
+# Achados sobre a API de GPS dos ônibus
+
+## 2026-12-19 — A API abaixo morreu; a fonte agora é a ITS
+
+`dados.mobilidade.rio/gps/sppo` responde **404 `{"message":"no Route matched with those values"}`**
+(mensagem do gateway Kong: a rota foi removida, não é o servidor caído), com ou sem params.
+O catálogo do data.rio marca a API como `[descontinuada]`: "será desabilitado até 30/11/2026",
+substituída pela **API Centralizada de Rastreamento e Localização da Frota** e pela
+**GTFS-RT Vehicle Positions (Ônibus Urbanos)**.
+
+**ITS (a que o backend usa):** `GET https://its.mobilidade.rio/v1/geolocalizacao/veiculos`
+— sem chave, OpenAPI em `https://its.mobilidade.rio/openapi.json` (versão `0.3.1b0`).
+- Params: `sistema` (`sppo`|`rio`), `modo` (`onibus`|`brt`|`vlt`), `fornecedor`, `id_veiculo`,
+  `servico`, `minuto_utc`, `limit` (1–5000, padrão 500), `cursor`.
+- Resposta: `{minuto_utc, next_cursor, providers_status, data: [...]}`. Os campos de `data`
+  têm os mesmos nomes da API antiga (`id_veiculo`, `servico`, `latitude`, `longitude`,
+  `velocidade`, `datetime`, ...) + `fornecedor`, `sistema`, `modo`.
+- **Só o minuto UTC corrente**, filtrado por `datetime_servidor` (atraso ~30s). O minuto
+  enche ao longo do minuto: amostra de 2026-12-19 ~14h50 BRT (sábado), `sistema=sppo`:
+  ~3.7k linhas aos 30s, ~9.7k aos 57s (2 páginas de 5000, ~6MB), ~2.500 veículos distintos.
+  Pedir o minuto anterior **não** funciona: some do cache em segundos (veio com 510 linhas).
+- **`datetime` é UTC de verdade** (idade 25–50s comparada ao relógio). O truque `Z`→`-03:00`
+  da seção 2.1 não vale mais.
+- `sistema=sppo` traz fornecedores `conecta` + `zirix`. Sem filtro vêm também `maxtrack`
+  (com posições fora do Rio, ex. lat -26) e `jae` (VLT).
+- Backend local convergiu para **~2.330 ônibus** (com `servico` e dentro do Rio) em ~3 min.
+
+**BRT (fallback):** `GET https://dados.mobilidade.rio/gps/brt` → `{veiculos: [{codigo, linha,
+latitude, longitude, dataHora (epoch ms, UTC real), velocidade, ...}]}`. Também deprecado,
+mas no ar em 2026-12-19: 861 veículos, 842 dentro do Rio, **só ~285 com posição de até
+180s** (mediana da idade ~3,4h: garagem/desligado). É esse ~285 que o app mostra no fallback.
+
+**GTFS-RT (não usado):** `dados.mobilidade.rio/gtfs/realtime/{onibus,brt}/vehicle-positions`,
+protobuf, 200 em 2026-12-19. Exigiria dependência de protobuf.
+
+---
+
+# Fase 0 — Achados sobre a API dados.mobilidade.rio/gps/sppo (histórico, API desligada)
 
 Sondagem feita com `scripts/probe_api.py` em **2026-08-17, ~20:47 BRT (23:47 UTC)** —
 noite, pós-pico. Só há dados de **um** horário até agora (ver "Pendências" no fim).

@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 `formiga-bus`: mobile-first web app showing Rio de Janeiro's buses moving live on a dark map, with a per-line filter and a tap-for-detail panel. Metaphor: fleet seen from above as an anthill — small dense dots, not icons.
 
 Two independently deployed pieces:
-- `backend/` — FastAPI proxy/poller in front of the city's public GPS API (`dados.mobilidade.rio/gps/sppo`), deployed to Render.
+- `backend/` — FastAPI proxy/poller in front of the city's public GPS API (ITS `its.mobilidade.rio/v1/geolocalizacao/veiculos`, `sistema=sppo`; the old `dados.mobilidade.rio/gps/sppo` was shut down in Nov 2026), with the BRT feed as fallback. Deployed to Render.
 - `app/` — vanilla TypeScript + Vite + MapLibre GL JS frontend, deployed to Vercel.
 
 ## Commands
@@ -52,14 +52,15 @@ npx vercel --prod
 ### Backend: poll-merge-serve, never call upstream from a request
 
 `backend/app/`:
-- `sppo_client.py` — one `GET` against the city API for a `[now - window_s, now]` window. No retry logic here; the caller decides.
-- `transform.py` — **pure functions, no I/O**, fully testable without network: `parse_records` (validate + bounding-box filter for Rio), `drop_stale`, `to_geojson`.
-- `store.py` — `BusStore` holds the fleet as an in-memory `dict[id_veiculo, Bus]`. A background task (`poll_forever`, started from `main.py`'s `lifespan`) fetches every `POLL_INTERVAL_S` (default 20s) and **merges by `id_veiculo` across cycles** — it does not replace the whole snapshot on each call.
+- `upstream.py` — `fetch_sppo` (ITS, current UTC minute, follows `next_cursor` pages) and `fetch_brt` (legacy BRT feed). No retry logic here; the caller decides.
+- `transform.py` — **pure functions, no I/O**, fully testable without network: `parse_records` (ITS schema; validate + bounding-box filter for Rio), `parse_brt` (BRT schema), `drop_stale`, `to_geojson`.
+- `store.py` — `BusStore` holds the fleet as an in-memory `dict[id_veiculo, Bus]`. A background task (`poll_forever`, started from `main.py`'s `lifespan`) runs `_poll_once` every `POLL_INTERVAL_S` (default 20s) and **merges by `id_veiculo` across cycles** — it does not replace the whole snapshot on each call.
+- **Source:** every poll tries SPPO first (so the app recovers by itself); only when SPPO fails/returns nothing *and* the SPPO snapshot is older than `STALE_ENVELOPE_S` does it fall back to BRT (no flapping on one bad poll). Switching source clears the snapshot (no mixed fleets). `/buses` and `/health` carry `source: "sppo" | "brt"`; the front shows "só BRT" on fallback.
 - `routes.py` — HTTP handlers only ever read `store`'s in-memory snapshot. They never call the upstream API directly, so `/api/v1/buses` always responds instantly regardless of upstream latency.
 
-This merge-across-polls design exists because the upstream API has no window small enough to capture the whole fleet in one call (payload grows ~2.4MB/min with no plateau up to 10 min) — see `docs/api-notes.md` and `docs/decisions.md` for the full investigation. Do not "fix" this by requesting a bigger window.
+This merge-across-polls design exists because ITS only serves the **current UTC minute** (filtered by `datetime_servidor`, which lags ~30s; past minutes are evicted within seconds), so each poll sees a slice (~10k rows/~2.5k vehicles by second 45) — see `docs/api-notes.md` and `docs/decisions.md`. There is no window parameter to widen.
 
-**Timezone landmine:** the upstream API labels `datetime`/`datetime_envio`/`datetime_servidor` with `Z` (UTC) but the value is actually America/Sao_Paulo local time. `transform._parse_ts` replaces `Z` with `-03:00` (not `+00:00`) — this is deliberate, not a bug. Brazil has had no DST since 2019, so the fixed offset is safe.
+**Timezone:** ITS `datetime` is real UTC; `_parse_ts` parses it as-is. The old API labelled Brasília time with `Z` and needed a `-03:00` swap — do not bring that back. BRT `dataHora` is epoch ms (real UTC).
 
 On upstream failure, `poll_forever` keeps the last good snapshot and backs off exponentially (`POLL_INTERVAL_S` → doubling → `POLL_MAX_BACKOFF_S`), resetting to normal on the next success. `/api/v1/buses` and `/api/v1/health` responses always carry `stale`/`age_s` so the frontend can show a "last known position" state instead of going blank.
 
@@ -90,7 +91,7 @@ covers the control, and OpenFreeMap requires visible attribution.
 
 ### Data flow
 
-`dados.mobilidade.rio/gps/sppo` → backend poller (merge by `id_veiculo`, drop stale, bounding-box filter) → in-memory GeoJSON snapshot → frontend polls `/api/v1/buses` every 20s → MapLibre `circle` layer.
+ITS `sistema=sppo` (fallback: `dados.mobilidade.rio/gps/brt`) → backend poller (merge by `id_veiculo`, drop stale, bounding-box filter) → in-memory GeoJSON snapshot → frontend polls `/api/v1/buses` every 20s → MapLibre `circle` layer.
 
 ### `// ponytail:` comments
 

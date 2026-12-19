@@ -96,7 +96,7 @@ function updateStatusBar(data: BusesResponse): void {
           hour: "2-digit",
           minute: "2-digit",
         })}`
-      : `${count} ônibus · atualizado há ${age ?? "?"}s`;
+      : `${count} ônibus${data.source === "brt" ? " · só BRT" : ""} · atualizado há ${age ?? "?"}s`;
   setStatus(text);
 }
 

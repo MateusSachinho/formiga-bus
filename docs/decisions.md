@@ -1,5 +1,34 @@
 # Decisões técnicas
 
+## 2026-12-19 — SPPO migrado para a API ITS, com fallback BRT
+
+O app em produção mostrava mapa vazio: `/api/v1/buses` com 0 ônibus e `stale: true`.
+Causa: a prefeitura desligou `dados.mobilidade.rio/gps/sppo` (404 do gateway, deprecada
+em 2026-10, prazo "até 30/11/2026"). Detalhes e medições em `docs/api-notes.md`.
+
+**Decisão:** a fonte primária passa a ser a ITS (`its.mobilidade.rio/v1/geolocalizacao/veiculos`,
+`sistema=sppo`), a substituta oficial: mesmo schema, JSON, sem chave. Não usamos o GTFS-RT
+(protobuf = dependência nova pra mesma frota).
+
+**Fallback BRT** (`dados.mobilidade.rio/gps/brt`, outro host/backend): se o SPPO falhar ou vier
+vazio e o snapshot SPPO já tiver passado de `STALE_ENVELOPE_S`, o poll usa o BRT. Toda rodada
+tenta o SPPO primeiro, então o app volta sozinho. A resposta ganhou `source` (`sppo`|`brt`) e o
+front escreve "só BRT" na barra de status.
+
+**Consequências:**
+- `FETCH_WINDOW_S` saiu: a ITS não tem janela, só o minuto corrente, paginado por cursor.
+- `_parse_ts` lê `datetime` como UTC (a ITS manda UTC de verdade). A entrada de 2026-08-18
+  sobre o fuso vale só para a API antiga.
+- Uma falha pontual do SPPO com snapshot fresco **não** troca pra BRT (seguraria ~2.300 pontos
+  e mostraria ~300 por um poll): o erro sobe, `poll_forever` faz backoff e mantém o snapshot.
+- Trocar de fonte limpa o snapshot: frotas de fontes diferentes não se misturam.
+- `/health` fica `degraded` quando está no BRT. Render só olha o HTTP 200, não muda nada lá.
+- Contagem: a API antiga dava 2,9k–3,4k veículos distintos (domingo à noite, incluindo
+  `servico` tipo GARAGEM/MANUTENCAO); a ITS deu ~2.300 com linha preenchida (sábado à tarde).
+  Horários diferentes, não é comparação limpa. No fallback BRT são ~285.
+- O BRT também está deprecado. Se sumir, o fallback só falha e o store segura o último
+  snapshot. Fallback durável seria o GTFS-RT `onibus` (protobuf).
+
 ## 2026-09-25 — Basemap trocado para OSM vetorial (OpenFreeMap liberty)
 
 Primeira rodada com usuários reais segurando o app: a crítica mais forte foi que
